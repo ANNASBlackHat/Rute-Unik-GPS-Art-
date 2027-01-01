@@ -112,6 +112,7 @@ export class RunSessionController {
     if (this.pauseStartTime) {
       this.pausedDurationMs += Date.now() - this.pauseStartTime;
       this.pauseStartTime = null;
+      this.runnerEngine.startNewSegment();
       this.locationManager.resume();
     }
   }
@@ -123,7 +124,11 @@ export class RunSessionController {
 
   handleLocationUpdate(loc: LocationData) {
     const point: [number, number] = [loc.longitude, loc.latitude];
-    const result = this.runnerEngine.handleLocationTick(point, loc.timestamp);
+    const result = this.runnerEngine.handleLocationTick(
+      point,
+      loc.timestamp,
+      loc.heading
+    );
 
     // 1. Check kilometer milestone announcement (e.g. at 1km, 2km, 3km)
     const currentKm = Math.floor(result.distanceCoveredMeters / 1000);
@@ -201,6 +206,14 @@ export class RunSessionController {
       breadcrumbsCount: breadcrumbs.length,
       isCompleted: state.isCompleted,
     };
+  }
+
+  getBreadcrumbs(): [number, number][] {
+    return this.runnerEngine.getBreadcrumbs();
+  }
+
+  getBreadcrumbSegments(): [number, number][][] {
+    return this.runnerEngine.getBreadcrumbSegments();
   }
 
   getAudioGuide(): NativeAudioGuide {

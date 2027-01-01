@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef, useMemo, useCallback } from 'react';
+import React, { useState, useEffect, useRef, useCallback } from 'react';
 import {
   View,
   Text,
@@ -7,7 +7,7 @@ import {
   SafeAreaView,
   Alert,
   Modal,
-  ScrollView,
+  Share,
 } from 'react-native';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import * as Location from 'expo-location';
@@ -32,9 +32,10 @@ import {
   NativeExpoSpeechEngine,
 } from '../../services/expoAdapters';
 import { TurnType } from '@rute-unik/shared';
-import { LiveRouteTracker } from '../../components/LiveRouteTracker';
+import { RunMapView } from '../../components/RunMapView';
 import { RouteShapePreview } from '../../components/RouteShapePreview';
 import { TurnDirectionIcon } from '../../components/TurnDirectionIcon';
+import { MobileMapStyleKey } from '../../services/mapStyles';
 import { useTheme } from '../../services/themeContext';
 
 export default function RunModeScreen() {
@@ -91,7 +92,14 @@ export default function RunModeScreen() {
   const [runnerLocation, setRunnerLocation] = useState<[number, number] | null>(
     () => route.coordinates?.[0] ?? null
   );
-  const [closestCoordIndex, setClosestCoordIndex] = useState<number>(0);
+  const [recordedSegments, setRecordedSegments] = useState<
+    [number, number][][]
+  >([]);
+  const [shareRouteChoice, setShareRouteChoice] = useState<
+    'recorded' | 'target'
+  >('recorded');
+  const [mapStyleKey, setMapStyleKey] = useState<MobileMapStyleKey>('streets');
+  const isPausedRef = useRef(false);
 
   const sessionRef = useRef<RunSessionController | null>(null);
   const timerRef = useRef<NodeJS.Timeout | null>(null);
@@ -122,17 +130,20 @@ export default function RunModeScreen() {
     };
   }, [route, language]);
 
+  // Keep isPausedRef synced for location listener
+  useEffect(() => {
+    isPausedRef.current = isPaused;
+  }, [isPaused]);
+
   // Handle incoming location update from real GPS or simulation
   const handleLocationTick = useCallback(
     (loc: LocationData) => {
       const controller = sessionRef.current;
-      if (!controller) return;
+      if (!controller || isPausedRef.current) return;
 
       const result = controller.handleLocationUpdate(loc);
       setRunnerLocation([loc.longitude, loc.latitude]);
-      if (typeof result.closestCoordinateIndex === 'number') {
-        setClosestCoordIndex(result.closestCoordinateIndex);
-      }
+      setRecordedSegments(controller.getBreadcrumbSegments());
       setGpsAccuracy(loc.accuracy);
       setDistanceCoveredMeters(result.distanceCoveredMeters);
       setCurrentPace(
@@ -298,12 +309,62 @@ export default function RunModeScreen() {
   const togglePause = () => {
     const controller = sessionRef.current;
     if (isPaused) {
+      isPausedRef.current = false;
       controller?.resumeRun();
       setIsPaused(false);
     } else {
+      isPausedRef.current = true;
       controller?.pauseRun();
       setIsPaused(true);
     }
+  };
+
+  const flatRecordedCoords = recordedSegments.flat();
+  const hasRecordedLine = flatRecordedCoords.length >= 2;
+  const activeCompletionChoice =
+    shareRouteChoice === 'recorded' && hasRecordedLine ? 'recorded' : 'target';
+
+  const handleShareResult = async () => {
+    const timeStr = formatRunDuration(
+      sessionSummary?.totalElapsedSeconds ?? elapsedSeconds
+    );
+    const distStr = formatDistanceKm(
+      sessionSummary?.coveredDistanceMeters ?? distanceCoveredMeters
+    );
+    const paceStr = sessionSummary?.averagePaceMinPerKm ?? currentPace;
+    const isMyLine = activeCompletionChoice === 'recorded';
+    const coordsToShare = isMyLine ? flatRecordedCoords : route.coordinates;
+
+    const header = isMyLine
+      ? `🏃‍♂️ Saya baru saja lari & merekam jejak GPS Art sendiri di Rute Unik (berdasarkan "${route.name}")!`
+      : `🏃‍♂️ Saya baru saja menyelesaikan rute GPS Art "${route.name}" di Rute Unik!`;
+
+    const gpxTrackPoints = coordsToShare
+      .slice(0, 200)
+      .map(
+        ([lon, lat]) =>
+          `      <trkpt lat="${lat.toFixed(6)}" lon="${lon.toFixed(6)}"></trkpt>`
+      )
+      .join('\n');
+
+    const message = [
+      header,
+      `📍 ${route.city} • ⏱️ ${timeStr} • 📏 ${distStr} • ⚡ ${paceStr}/km`,
+      isMyLine
+        ? `✏️ Jejak Lariku: ${flatRecordedCoords.length} titik GPS (${recordedSegments.length} segmen)`
+        : `🗺️ Rute Target: ${route.coordinates.length} titik GPS`,
+      '',
+      `https://rute-unik.annasblackhat.my.id/routes/${route.id}`,
+      '',
+      `<gpx version="1.1"><trk><name>${route.name}${isMyLine ? ' (Jejakku)' : ''}</name><trkseg>\n${gpxTrackPoints}\n</trkseg></trk></gpx>`,
+    ].join('\n');
+
+    try {
+      await Share.share({
+        title: `${route.name} — Rute Unik`,
+        message,
+      });
+    } catch {}
   };
 
   const handleFinish = () => {
@@ -352,108 +413,128 @@ export default function RunModeScreen() {
   };
 
   return (
-    <SafeAreaView style={[styles.safeArea, { backgroundColor: theme.paper }]}>
-      <View style={styles.container}>
-        {/* Top Header Bar */}
-        <View style={styles.topBar}>
-          <View>
-            <Text style={[styles.topRouteName, { color: theme.ink }]}>
-              {route.name}
-            </Text>
-            <View style={styles.gpsRow}>
-              <View
-                style={[
-                  styles.gpsDot,
-                  gpsStatus === 'active'
-                    ? styles.gpsDotActive
-                    : gpsStatus === 'denied'
-                      ? styles.gpsDotDenied
-                      : styles.gpsDotSim,
-                ]}
-              />
-              <Text style={[styles.gpsText, { color: theme.inkMuted }]}>
-                {gpsStatus === 'active'
-                  ? `GPS Aktif • Akurasi ±${Math.round(gpsAccuracy ?? 5)}m`
-                  : gpsStatus === 'simulated'
-                    ? 'Mode Demo / Simulasi'
-                    : gpsStatus === 'denied'
-                      ? 'Izin Lokasi Belum Diizinkan'
-                      : 'Mencari Sinyal GPS...'}
+    <View style={[styles.root, { backgroundColor: theme.paper }]}>
+      {/* Full-Screen Interactive Map (Pan, Zoom, Rotate, Target Route + Recorded Line) */}
+      <RunMapView
+        routeCoords={route.coordinates}
+        recordedSegments={recordedSegments}
+        runnerLocation={runnerLocation}
+        isOffRoute={isOffRoute}
+        mapStyleKey={mapStyleKey}
+        onToggleMapStyle={() =>
+          setMapStyleKey((prev) => (prev === 'streets' ? 'satellite' : 'streets'))
+        }
+        topInsetOffset={175}
+        bottomInsetOffset={195}
+      />
+
+      {/* Top Floating HUD Overlay */}
+      <SafeAreaView style={styles.topOverlaySafe} pointerEvents="box-none">
+        <View style={styles.topOverlay} pointerEvents="box-none">
+          {/* Compact Top Header Bar */}
+          <View
+            style={[
+              styles.topBar,
+              {
+                backgroundColor: theme.chalk,
+                borderColor: theme.cardBorder,
+              },
+            ]}
+          >
+            <View style={styles.topTitleWrap}>
+              <Text
+                style={[styles.topRouteName, { color: theme.ink }]}
+                numberOfLines={1}
+              >
+                {route.name}
               </Text>
+              <View style={styles.gpsRow}>
+                <View
+                  style={[
+                    styles.gpsDot,
+                    gpsStatus === 'active'
+                      ? styles.gpsDotActive
+                      : gpsStatus === 'denied'
+                        ? styles.gpsDotDenied
+                        : styles.gpsDotSim,
+                  ]}
+                />
+                <Text style={[styles.gpsText, { color: theme.inkMuted }]}>
+                  {gpsStatus === 'active'
+                    ? `GPS ±${Math.round(gpsAccuracy ?? 5)}m`
+                    : gpsStatus === 'simulated'
+                      ? 'Demo'
+                      : gpsStatus === 'denied'
+                        ? 'Izin Ditolak'
+                        : 'Mencari GPS...'}
+                </Text>
+              </View>
+            </View>
+
+            <View style={styles.topRightActions}>
+              <TouchableOpacity
+                style={[
+                  styles.themeButton,
+                  {
+                    backgroundColor: theme.paper,
+                    borderColor: theme.cardBorder,
+                  },
+                ]}
+                onPress={toggleTheme}
+              >
+                <Text style={[styles.themeButtonText, { color: theme.ink }]}>
+                  {mode === 'light' ? '☀️' : '🌙'}
+                </Text>
+              </TouchableOpacity>
+
+              <TouchableOpacity
+                style={[
+                  styles.modeButton,
+                  {
+                    backgroundColor: isSimulationMode
+                      ? mode === 'light'
+                        ? '#E0E7FF'
+                        : '#1e3a8a'
+                      : theme.paper,
+                    borderColor: isSimulationMode ? '#3b82f6' : theme.cardBorder,
+                  },
+                ]}
+                onPress={() => setIsSimulationMode((s) => !s)}
+              >
+                <Text
+                  style={[
+                    styles.modeButtonText,
+                    {
+                      color: isSimulationMode ? '#2563eb' : theme.ink,
+                    },
+                  ]}
+                >
+                  {isSimulationMode ? '🎮 Demo' : '🛰️ GPS'}
+                </Text>
+              </TouchableOpacity>
+
+              <TouchableOpacity
+                style={[
+                  styles.langButton,
+                  {
+                    backgroundColor: theme.paper,
+                    borderColor: theme.cardBorder,
+                  },
+                ]}
+                onPress={() => setLanguage((l) => (l === 'id' ? 'en' : 'id'))}
+              >
+                <Text style={[styles.langButtonText, { color: theme.ink }]}>
+                  {language === 'id' ? 'ID' : 'EN'}
+                </Text>
+              </TouchableOpacity>
+
+              <TouchableOpacity style={styles.exitButton} onPress={handleExit}>
+                <Text style={styles.exitButtonText}>✕</Text>
+              </TouchableOpacity>
             </View>
           </View>
 
-          <View style={styles.topRightActions}>
-            {/* 1-Tap Theme Toggle */}
-            <TouchableOpacity
-              style={[
-                styles.themeButton,
-                {
-                  backgroundColor: theme.chalk,
-                  borderColor: theme.cardBorder,
-                },
-              ]}
-              onPress={toggleTheme}
-            >
-              <Text style={[styles.themeButtonText, { color: theme.ink }]}>
-                {mode === 'light' ? '☀️' : '🌙'}
-              </Text>
-            </TouchableOpacity>
-
-            <TouchableOpacity
-              style={[
-                styles.modeButton,
-                {
-                  backgroundColor: isSimulationMode
-                    ? (mode === 'light' ? '#E0E7FF' : '#1e3a8a')
-                    : theme.chalk,
-                  borderColor: isSimulationMode ? '#3b82f6' : theme.cardBorder,
-                },
-              ]}
-              onPress={() => setIsSimulationMode((s) => !s)}
-            >
-              <Text
-                style={[
-                  styles.modeButtonText,
-                  {
-                    color: isSimulationMode
-                      ? '#2563eb'
-                      : theme.ink,
-                  },
-                ]}
-              >
-                {isSimulationMode ? '🎮 Demo' : '🛰️ GPS'}
-              </Text>
-            </TouchableOpacity>
-
-            <TouchableOpacity
-              style={[
-                styles.langButton,
-                {
-                  backgroundColor: theme.chalk,
-                  borderColor: theme.cardBorder,
-                },
-              ]}
-              onPress={() => setLanguage((l) => (l === 'id' ? 'en' : 'id'))}
-            >
-              <Text style={[styles.langButtonText, { color: theme.ink }]}>
-                {language === 'id' ? 'ID 🇮🇩' : 'EN 🇬🇧'}
-              </Text>
-            </TouchableOpacity>
-
-            <TouchableOpacity style={styles.exitButton} onPress={handleExit}>
-              <Text style={styles.exitButtonText}>✕</Text>
-            </TouchableOpacity>
-          </View>
-        </View>
-
-        {/* Scrollable Center Dashboard */}
-        <ScrollView
-          style={styles.scrollArea}
-          contentContainerStyle={styles.scrollContent}
-          showsVerticalScrollIndicator={false}
-        >
-          {/* Turn Guidance Live Card */}
+          {/* Floating Turn Guidance Banner */}
           <View
             style={[
               styles.turnCard,
@@ -468,9 +549,13 @@ export default function RunModeScreen() {
                 styles.turnIconBox,
                 {
                   backgroundColor: isOffRoute
-                    ? (mode === 'light' ? '#FEE2E2' : '#2b1212')
+                    ? mode === 'light'
+                      ? '#FEE2E2'
+                      : '#2b1212'
                     : upcomingTurn.turnType === 'finish'
-                      ? (mode === 'light' ? '#DCFCE7' : '#12331f')
+                      ? mode === 'light'
+                        ? '#DCFCE7'
+                        : '#12331f'
                       : theme.turnIconBoxBg,
                   borderColor: isOffRoute
                     ? '#EF4444'
@@ -482,15 +567,19 @@ export default function RunModeScreen() {
             >
               <TurnDirectionIcon
                 turnType={isOffRoute ? 'off_route' : upcomingTurn.turnType}
-                size={32}
+                size={24}
                 color={
                   isOffRoute
                     ? '#ef4444'
                     : upcomingTurn.turnType === 'finish'
-                      ? (mode === 'light' ? theme.moss : '#10b981')
+                      ? mode === 'light'
+                        ? theme.moss
+                        : '#10b981'
                       : upcomingTurn.turnType === 'u_turn'
                         ? '#f59e0b'
-                        : (mode === 'light' ? theme.trailOrange : '#34d399')
+                        : mode === 'light'
+                          ? theme.trailOrange
+                          : '#34d399'
                 }
                 strokeWidth={3.8}
               />
@@ -500,10 +589,7 @@ export default function RunModeScreen() {
                 style={[
                   styles.turnDistanceText,
                   {
-                    color:
-                      mode === 'light'
-                        ? theme.ink
-                        : '#34d399',
+                    color: mode === 'light' ? theme.ink : '#34d399',
                   },
                 ]}
               >
@@ -513,12 +599,39 @@ export default function RunModeScreen() {
                   : ''}
               </Text>
               <Text
-                style={[
-                  styles.turnInstructionText,
-                  { color: theme.inkMuted },
-                ]}
+                style={[styles.turnInstructionText, { color: theme.inkMuted }]}
+                numberOfLines={1}
               >
                 {upcomingTurn.instruction}
+              </Text>
+            </View>
+          </View>
+
+          {/* Compact 2-Line Legend Pill */}
+          <View
+            style={[
+              styles.legendPill,
+              {
+                backgroundColor: theme.chalk,
+                borderColor: theme.cardBorder,
+              },
+            ]}
+          >
+            <View style={styles.legendItem}>
+              <View
+                style={[styles.legendSwatch, { backgroundColor: '#2563EB' }]}
+              />
+              <Text style={[styles.legendText, { color: theme.inkMuted }]}>
+                Rute Target
+              </Text>
+            </View>
+            <View style={styles.legendDivider} />
+            <View style={styles.legendItem}>
+              <View
+                style={[styles.legendSwatch, { backgroundColor: '#FC4C02' }]}
+              />
+              <Text style={[styles.legendText, { color: theme.ink }]}>
+                Jejakmu ({flatRecordedCoords.length})
               </Text>
             </View>
           </View>
@@ -532,38 +645,41 @@ export default function RunModeScreen() {
               </Text>
             </View>
           )}
+        </View>
+      </SafeAreaView>
 
-          {/* Live GPS Art Shape Canvas & Runner Position Tracker */}
+      {/* Bottom Floating Strava-Style Stats & Controls */}
+      <SafeAreaView style={styles.bottomOverlaySafe} pointerEvents="box-none">
+        <View
+          style={[
+            styles.bottomSheet,
+            {
+              backgroundColor: theme.chalk,
+              borderColor: theme.cardBorder,
+            },
+          ]}
+        >
+          {/* Thin Progress Bar */}
           <View
             style={[
-              styles.liveTrackerBox,
-              {
-                backgroundColor: theme.chalkSubtle,
-                borderColor: theme.contourTan,
-              },
+              styles.progressBarBackground,
+              { backgroundColor: theme.progressBg },
             ]}
           >
-            <LiveRouteTracker
-              routeCoords={route.coordinates}
-              runnerLocation={runnerLocation}
-              closestIndex={closestCoordIndex}
-              size={185}
-              isOffRoute={isOffRoute}
+            <View
+              style={[
+                styles.progressBarFill,
+                {
+                  width: `${completionPercent}%`,
+                  backgroundColor: theme.progressFill,
+                },
+              ]}
             />
           </View>
 
-          {/* Big HUD Metrics Grid */}
-          <View style={styles.hudGrid}>
-            {/* Timer Card */}
-            <View
-              style={[
-                styles.hudCard,
-                {
-                  backgroundColor: theme.hudCardBg,
-                  borderColor: theme.hudCardBorder,
-                },
-              ]}
-            >
+          {/* 4-Column Compact Metrics Row */}
+          <View style={styles.metricsRow}>
+            <View style={styles.metricCol}>
               <Text style={[styles.hudLabel, { color: theme.inkMuted }]}>
                 WAKTU
               </Text>
@@ -571,143 +687,77 @@ export default function RunModeScreen() {
                 style={[
                   styles.hudTimer,
                   {
-                    color:
-                      mode === 'light'
-                        ? theme.trailOrange
-                        : '#34d399',
+                    color: mode === 'light' ? theme.trailOrange : '#34d399',
                   },
                 ]}
               >
                 {formatRunDuration(elapsedSeconds)}
               </Text>
-              <Text style={[styles.hudSub, { color: theme.inkMuted }]}>
-                {isPaused ? 'DIJEDA' : 'BERJALAN'}
-              </Text>
             </View>
 
-            {/* Distance Card */}
-            <View
-              style={[
-                styles.hudCard,
-                {
-                  backgroundColor: theme.hudCardBg,
-                  borderColor: theme.hudCardBorder,
-                },
-              ]}
-            >
+            <View style={styles.metricCol}>
               <Text style={[styles.hudLabel, { color: theme.inkMuted }]}>
                 JARAK
               </Text>
               <Text style={[styles.hudMetric, { color: theme.ink }]}>
                 {formatDistanceKm(distanceCoveredMeters)}
               </Text>
-              <Text style={[styles.hudSub, { color: theme.inkMuted }]}>
-                dari {formatDistanceKm(route.distanceMeters)}
-              </Text>
             </View>
 
-            {/* Pace Card */}
-            <View
-              style={[
-                styles.hudCard,
-                {
-                  backgroundColor: theme.hudCardBg,
-                  borderColor: theme.hudCardBorder,
-                },
-              ]}
-            >
+            <View style={styles.metricCol}>
               <Text style={[styles.hudLabel, { color: theme.inkMuted }]}>
-                PACE RATA-RATA
+                PACE
               </Text>
               <Text style={[styles.hudMetric, { color: theme.ink }]}>
                 {currentPace}
               </Text>
-              <Text style={[styles.hudSub, { color: theme.inkMuted }]}>
-                min / km
-              </Text>
             </View>
 
-            {/* Completion % Card */}
-            <View
-              style={[
-                styles.hudCard,
-                {
-                  backgroundColor: theme.hudCardBg,
-                  borderColor: theme.hudCardBorder,
-                },
-              ]}
-            >
+            <View style={styles.metricCol}>
               <Text style={[styles.hudLabel, { color: theme.inkMuted }]}>
-                PROGRES BENTUK
+                PROGRES
               </Text>
               <Text style={[styles.hudMetric, { color: theme.ink }]}>
                 {completionPercent}%
               </Text>
-              <Text style={[styles.hudSub, { color: theme.inkMuted }]}>
-                {route.shapeCategory.toUpperCase()}
-              </Text>
             </View>
           </View>
 
-          {/* Shape Completion Progress Bar */}
-          <View style={styles.progressContainer}>
-            <View
+          {/* Action Buttons */}
+          <View style={styles.bottomControls}>
+            <TouchableOpacity
               style={[
-                styles.progressBarBackground,
-                { backgroundColor: theme.progressBg },
+                styles.pauseButton,
+                {
+                  backgroundColor: isPaused ? theme.moss : theme.paper,
+                  borderColor: theme.cardBorder,
+                },
               ]}
+              activeOpacity={0.85}
+              onPress={togglePause}
             >
-              <View
+              <Text
                 style={[
-                  styles.progressBarFill,
-                  {
-                    width: `${completionPercent}%`,
-                    backgroundColor: theme.progressFill,
-                  },
+                  styles.pauseButtonText,
+                  { color: isPaused ? theme.chalk : theme.ink },
                 ]}
-              />
-            </View>
-            <Text style={[styles.progressLabel, { color: theme.inkMuted }]}>
-              Penyelesaian Bentuk GPS Art: {completionPercent}%
-            </Text>
-          </View>
-        </ScrollView>
+              >
+                {isPaused ? '▶️ LANJUT' : '⏸ JEDA'}
+              </Text>
+            </TouchableOpacity>
 
-        {/* Bottom Control Buttons */}
-        <View style={styles.bottomControls}>
-          <TouchableOpacity
-            style={[
-              styles.pauseButton,
-              {
-                backgroundColor: isPaused
-                  ? theme.moss
-                  : theme.chalk,
-                borderColor: theme.cardBorder,
-              },
-            ]}
-            activeOpacity={0.85}
-            onPress={togglePause}
-          >
-            <Text
-              style={[
-                styles.pauseButtonText,
-                { color: isPaused ? theme.chalk : theme.ink },
-              ]}
+            <TouchableOpacity
+              style={styles.finishButton}
+              activeOpacity={0.85}
+              onPress={handleFinish}
             >
-              {isPaused ? '▶️ LANJUT (RESUME)' : '⏸ JEDA (PAUSE)'}
-            </Text>
-          </TouchableOpacity>
-
-          <TouchableOpacity
-            style={styles.finishButton}
-            activeOpacity={0.85}
-            onPress={handleFinish}
-          >
-            <Text style={styles.finishButtonText}>SELESAI 🏁</Text>
-          </TouchableOpacity>
+              <Text style={styles.finishButtonText}>SELESAI 🏁</Text>
+            </TouchableOpacity>
+          </View>
         </View>
+      </SafeAreaView>
 
-        {/* Completion Modal */}
+      {/* Completion Modal */}
         <Modal visible={isCompleted} transparent animationType="slide">
           <View
             style={[
@@ -747,6 +797,67 @@ export default function RunModeScreen() {
                 Anda berhasil menyelesaikan bentuk GPS Art &quot;{route.name}&quot;!
               </Text>
 
+              {/* 2-Route Selector: My Recorded Line vs Provided Target Route */}
+              <View
+                style={[
+                  styles.modalRouteSwitch,
+                  {
+                    backgroundColor: theme.chalkSubtle,
+                    borderColor: theme.cardBorder,
+                  },
+                ]}
+              >
+                <TouchableOpacity
+                  style={[
+                    styles.modalRouteSwitchBtn,
+                    activeCompletionChoice === 'recorded' && {
+                      backgroundColor: '#FC4C02',
+                    },
+                    !hasRecordedLine && { opacity: 0.45 },
+                  ]}
+                  disabled={!hasRecordedLine}
+                  onPress={() => setShareRouteChoice('recorded')}
+                >
+                  <Text
+                    style={[
+                      styles.modalRouteSwitchText,
+                      {
+                        color:
+                          activeCompletionChoice === 'recorded'
+                            ? '#FFFFFF'
+                            : theme.inkMuted,
+                      },
+                    ]}
+                  >
+                    🏃 Jejak Lariku ({flatRecordedCoords.length})
+                  </Text>
+                </TouchableOpacity>
+
+                <TouchableOpacity
+                  style={[
+                    styles.modalRouteSwitchBtn,
+                    activeCompletionChoice === 'target' && {
+                      backgroundColor: theme.ink,
+                    },
+                  ]}
+                  onPress={() => setShareRouteChoice('target')}
+                >
+                  <Text
+                    style={[
+                      styles.modalRouteSwitchText,
+                      {
+                        color:
+                          activeCompletionChoice === 'target'
+                            ? theme.chalk
+                            : theme.inkMuted,
+                      },
+                    ]}
+                  >
+                    🗺️ Rute Target
+                  </Text>
+                </TouchableOpacity>
+              </View>
+
               {/* Finished GPS Art Artwork Trophy Badge */}
               <View
                 style={[
@@ -758,9 +869,21 @@ export default function RunModeScreen() {
                 ]}
               >
                 <RouteShapePreview
-                  svgXml={route.thumbnailSvg}
-                  coordinates={route.coordinates}
-                  strokeColor={theme.routeStroke}
+                  svgXml={
+                    activeCompletionChoice === 'target'
+                      ? route.thumbnailSvg
+                      : undefined
+                  }
+                  coordinates={
+                    activeCompletionChoice === 'recorded'
+                      ? flatRecordedCoords
+                      : route.coordinates
+                  }
+                  strokeColor={
+                    activeCompletionChoice === 'recorded'
+                      ? '#FC4C02'
+                      : theme.routeStroke
+                  }
                   strokeWidth={4}
                   size={150}
                   showEndpoints={true}
@@ -829,60 +952,102 @@ export default function RunModeScreen() {
                 </View>
               </View>
 
-              <TouchableOpacity
-                style={[
-                  styles.modalCloseButton,
-                  { backgroundColor: theme.primaryButtonBg },
-                ]}
-                onPress={() => router.replace('/')}
-              >
-                <Text
+              <View style={styles.modalActionRow}>
+                <TouchableOpacity
                   style={[
-                    styles.modalCloseButtonText,
-                    { color: theme.primaryButtonText },
+                    styles.modalShareButton,
+                    {
+                      backgroundColor: theme.chalkSubtle,
+                      borderColor: theme.cardBorder,
+                    },
                   ]}
+                  onPress={handleShareResult}
                 >
-                  KEMBALI KE DIREKTORI
-                </Text>
-              </TouchableOpacity>
+                  <Text
+                    style={[
+                      styles.modalShareButtonText,
+                      { color: theme.ink },
+                    ]}
+                  >
+                    📤 BAGIKAN (
+                    {activeCompletionChoice === 'recorded'
+                      ? 'JEJAKKU'
+                      : 'TARGET'}
+                    )
+                  </Text>
+                </TouchableOpacity>
+
+                <TouchableOpacity
+                  style={[
+                    styles.modalCloseButton,
+                    { backgroundColor: theme.primaryButtonBg },
+                  ]}
+                  onPress={() => router.replace('/')}
+                >
+                  <Text
+                    style={[
+                      styles.modalCloseButtonText,
+                      { color: theme.primaryButtonText },
+                    ]}
+                  >
+                    SELESAI
+                  </Text>
+                </TouchableOpacity>
+              </View>
             </View>
           </View>
         </Modal>
-      </View>
-    </SafeAreaView>
+    </View>
   );
 }
 
 const styles = StyleSheet.create({
-  safeArea: {
+  root: {
     flex: 1,
     backgroundColor: '#070a08',
   },
-  container: {
-    flex: 1,
-    padding: 16,
-    justifyContent: 'space-between',
+  topOverlaySafe: {
+    position: 'absolute',
+    top: 0,
+    left: 0,
+    right: 0,
+  },
+  topOverlay: {
+    paddingHorizontal: 12,
+    paddingTop: 8,
+    gap: 8,
   },
   topBar: {
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
-    paddingVertical: 10,
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    borderRadius: 14,
+    borderWidth: 1,
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.16,
+    shadowRadius: 4,
+    elevation: 4,
+  },
+  topTitleWrap: {
+    flex: 1,
+    marginRight: 8,
   },
   topRouteName: {
-    fontSize: 20,
+    fontSize: 16,
     fontWeight: '900',
-    color: '#ffffff',
   },
   gpsRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 6,
-    marginTop: 4,
+    gap: 5,
+    marginTop: 2,
   },
   gpsDot: {
-    width: 8,
-    height: 8,
+    width: 7,
+    height: 7,
     borderRadius: 4,
     backgroundColor: '#10b981',
   },
@@ -897,7 +1062,6 @@ const styles = StyleSheet.create({
   },
   gpsText: {
     fontSize: 11,
-    color: '#9ca3af',
   },
   topRightActions: {
     flexDirection: 'row',
@@ -906,22 +1070,21 @@ const styles = StyleSheet.create({
   },
   themeButton: {
     paddingHorizontal: 8,
-    paddingVertical: 6,
-    borderRadius: 12,
+    paddingVertical: 5,
+    borderRadius: 10,
     borderWidth: 1,
     alignItems: 'center',
     justifyContent: 'center',
   },
   themeButtonText: {
-    fontSize: 14,
+    fontSize: 13,
   },
   modeButton: {
     borderWidth: 1,
     paddingHorizontal: 8,
-    paddingVertical: 6,
-    borderRadius: 12,
+    paddingVertical: 5,
+    borderRadius: 10,
   },
-  modeButtonActive: {},
   modeButtonText: {
     fontSize: 11,
     fontWeight: '700',
@@ -929,8 +1092,8 @@ const styles = StyleSheet.create({
   langButton: {
     borderWidth: 1,
     paddingHorizontal: 8,
-    paddingVertical: 6,
-    borderRadius: 12,
+    paddingVertical: 5,
+    borderRadius: 10,
   },
   langButtonText: {
     fontSize: 11,
@@ -938,68 +1101,96 @@ const styles = StyleSheet.create({
   },
   exitButton: {
     backgroundColor: '#261616',
-    width: 32,
-    height: 32,
-    borderRadius: 16,
+    width: 30,
+    height: 30,
+    borderRadius: 15,
     alignItems: 'center',
     justifyContent: 'center',
   },
   exitButtonText: {
     color: '#f87171',
     fontWeight: 'bold',
-    fontSize: 16,
+    fontSize: 14,
   },
   turnCard: {
     borderWidth: 1.5,
     borderRadius: 14,
-    padding: 16,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 14,
-    marginVertical: 10,
+    gap: 10,
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.16,
+    shadowRadius: 4,
+    elevation: 4,
   },
   turnIconBox: {
-    width: 50,
-    height: 50,
+    width: 40,
+    height: 40,
     borderWidth: 1,
-    borderRadius: 12,
+    borderRadius: 10,
     alignItems: 'center',
     justifyContent: 'center',
-  },
-  turnIconBoxOffRoute: {
-    backgroundColor: '#2b1212',
-    borderColor: '#5c1d1d',
-  },
-  turnIconBoxFinish: {
-    backgroundColor: '#12331f',
-    borderColor: '#1d5e37',
   },
   turnTextBox: {
     flex: 1,
   },
   turnDistanceText: {
-    fontSize: 16,
+    fontSize: 15,
     fontWeight: 'bold',
-    color: '#34d399',
   },
   turnInstructionText: {
-    fontSize: 13,
-    color: '#d1fae5',
-    marginTop: 2,
+    fontSize: 12,
+    marginTop: 1,
+  },
+  legendPill: {
+    alignSelf: 'flex-start',
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    borderRadius: 999,
+    borderWidth: 1,
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 1 },
+    shadowOpacity: 0.14,
+    shadowRadius: 3,
+    elevation: 3,
+  },
+  legendItem: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+  },
+  legendSwatch: {
+    width: 12,
+    height: 4,
+    borderRadius: 2,
+  },
+  legendDivider: {
+    width: 1,
+    height: 12,
+    backgroundColor: 'rgba(128,128,128,0.35)',
+  },
+  legendText: {
+    fontSize: 11,
+    fontWeight: '700',
   },
   offRouteBanner: {
     backgroundColor: '#38160d',
     borderColor: '#7f1d1d',
     borderWidth: 1,
     borderRadius: 12,
-    padding: 12,
+    padding: 10,
     flexDirection: 'row',
     alignItems: 'center',
     gap: 8,
-    marginVertical: 4,
   },
   offRouteIcon: {
-    fontSize: 18,
+    fontSize: 16,
   },
   offRouteText: {
     color: '#fca5a5',
@@ -1007,72 +1198,77 @@ const styles = StyleSheet.create({
     fontWeight: 'bold',
     flex: 1,
   },
-  hudGrid: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: 10,
-    marginVertical: 10,
+  bottomOverlaySafe: {
+    position: 'absolute',
+    bottom: 0,
+    left: 0,
+    right: 0,
   },
-  hudCard: {
-    width: '48%',
+  bottomSheet: {
+    marginHorizontal: 12,
+    marginBottom: 10,
+    borderRadius: 18,
     borderWidth: 1,
-    borderRadius: 12,
-    padding: 16,
+    padding: 12,
+    gap: 10,
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: -2 },
+    shadowOpacity: 0.18,
+    shadowRadius: 6,
+    elevation: 6,
+  },
+  progressBarBackground: {
+    height: 6,
+    borderRadius: 3,
+    overflow: 'hidden',
+  },
+  progressBarFill: {
+    height: '100%',
+    borderRadius: 3,
+  },
+  metricsRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+  },
+  metricCol: {
+    flex: 1,
     alignItems: 'center',
   },
   hudLabel: {
     fontSize: 10,
     fontWeight: '700',
-    letterSpacing: 0.5,
-    marginBottom: 4,
+    letterSpacing: 0.4,
+    marginBottom: 2,
   },
   hudTimer: {
-    fontSize: 28,
+    fontSize: 18,
     fontWeight: '900',
   },
   hudMetric: {
-    fontSize: 24,
+    fontSize: 16,
     fontWeight: '900',
   },
-  hudSub: {
-    fontSize: 11,
-    marginTop: 4,
-  },
-  progressContainer: {
-    marginVertical: 10,
-  },
-  progressBarBackground: {
-    height: 10,
-    borderRadius: 5,
-    overflow: 'hidden',
-  },
-  progressBarFill: {
-    height: '100%',
-    borderRadius: 5,
-  },
-  progressLabel: {
-    fontSize: 11,
-    textAlign: 'center',
-    marginTop: 6,
-  },
   bottomControls: {
+    flexDirection: 'row',
     gap: 10,
-    marginBottom: 8,
   },
   pauseButton: {
+    flex: 1,
+    borderWidth: 1,
     borderRadius: 12,
-    paddingVertical: 16,
+    paddingVertical: 13,
     alignItems: 'center',
   },
-  resumeButton: {},
   pauseButtonText: {
     fontWeight: 'bold',
-    fontSize: 15,
+    fontSize: 14,
   },
   finishButton: {
+    flex: 1,
     backgroundColor: '#dc2626',
     borderRadius: 12,
-    paddingVertical: 14,
+    paddingVertical: 13,
     alignItems: 'center',
   },
   finishButtonText: {
@@ -1127,10 +1323,45 @@ const styles = StyleSheet.create({
     fontSize: 16,
     fontWeight: 'bold',
   },
+  modalRouteSwitch: {
+    flexDirection: 'row',
+    width: '100%',
+    borderRadius: 12,
+    borderWidth: 1,
+    padding: 3,
+    gap: 4,
+  },
+  modalRouteSwitchBtn: {
+    flex: 1,
+    paddingVertical: 8,
+    paddingHorizontal: 8,
+    borderRadius: 9,
+    alignItems: 'center',
+  },
+  modalRouteSwitchText: {
+    fontSize: 12,
+    fontWeight: '700',
+  },
+  modalActionRow: {
+    flexDirection: 'row',
+    width: '100%',
+    gap: 10,
+  },
+  modalShareButton: {
+    flex: 1.3,
+    borderRadius: 12,
+    borderWidth: 1,
+    paddingVertical: 14,
+    alignItems: 'center',
+  },
+  modalShareButtonText: {
+    fontWeight: '800',
+    fontSize: 12,
+  },
   modalCloseButton: {
+    flex: 1,
     borderRadius: 12,
     paddingVertical: 14,
-    width: '100%',
     alignItems: 'center',
   },
   modalCloseButtonText: {

@@ -1,5 +1,7 @@
 import {
   evaluateNavigationStep,
+  calculateBearing,
+  haversineDistance,
   NavigationState,
   NavigationStepResult,
   TurnCue,
@@ -12,7 +14,7 @@ export class MobileRunnerEngine {
   private audioService: AudioGuideService;
   private state: NavigationState;
   private language: 'id' | 'en' = 'id';
-  private breadcrumbs: [number, number][] = [];
+  private breadcrumbSegments: [number, number][][] = [[]];
 
   constructor(
     routeCoords: [number, number][],
@@ -32,21 +34,57 @@ export class MobileRunnerEngine {
   }
 
   /**
+   * Starts a new breadcrumb segment (e.g. after resuming from pause) so
+   * paused movement is never connected by a straight line on the map.
+   */
+  startNewSegment(): void {
+    const current =
+      this.breadcrumbSegments[this.breadcrumbSegments.length - 1];
+    if (current && current.length > 0) {
+      this.breadcrumbSegments.push([]);
+    }
+  }
+
+  /**
    * Called on every GPS location update.
    * Evaluates navigation step and automatically triggers audio cues through AudioGuideService.
    */
   handleLocationTick(
     currentPos: [number, number],
-    timestamp?: number
+    timestamp?: number,
+    headingDegrees?: number | null
   ): NavigationStepResult {
-    this.breadcrumbs.push(currentPos);
+    const currentSegment =
+      this.breadcrumbSegments[this.breadcrumbSegments.length - 1];
+
+    // Derive live heading from recent movement if GPS sensor didn't supply a valid heading
+    let resolvedHeading: number | null =
+      typeof headingDegrees === 'number' &&
+      Number.isFinite(headingDegrees) &&
+      headingDegrees >= 0
+        ? headingDegrees
+        : null;
+
+    if (resolvedHeading === null && currentSegment.length > 0) {
+      for (let i = currentSegment.length - 1; i >= 0; i--) {
+        if (haversineDistance(currentSegment[i], currentPos) >= 4) {
+          resolvedHeading = calculateBearing(currentSegment[i], currentPos);
+          break;
+        }
+      }
+    }
+
+    currentSegment.push(currentPos);
 
     const stepResult = evaluateNavigationStep(
       currentPos,
       this.routeCoords,
       this.turnCues,
       this.state,
-      { nowTimestamp: timestamp }
+      {
+        nowTimestamp: timestamp,
+        runnerHeadingDegrees: resolvedHeading,
+      }
     );
 
     this.state = stepResult.nextState;
@@ -64,7 +102,13 @@ export class MobileRunnerEngine {
   }
 
   getBreadcrumbs(): [number, number][] {
-    return [...this.breadcrumbs];
+    return this.breadcrumbSegments.flat();
+  }
+
+  getBreadcrumbSegments(): [number, number][][] {
+    return this.breadcrumbSegments
+      .filter((seg) => seg.length > 0)
+      .map((seg) => [...seg]);
   }
 
   getState(): NavigationState {

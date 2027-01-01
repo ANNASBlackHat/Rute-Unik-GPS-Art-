@@ -6,17 +6,19 @@ import {
   TouchableOpacity,
   StyleSheet,
   SafeAreaView,
-  ActivityIndicator,
+  Modal,
+  Dimensions,
 } from 'react-native';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import {
-  FALLBACK_ROUTES,
   formatDistanceKm,
   fetchLiveRouteDetail,
   MobileRouteDetail,
   getRouteDetailWithCoordinates,
 } from '../../services/routeService';
 import { RouteShapePreview } from '../../components/RouteShapePreview';
+import { RoutePreviewMap } from '../../components/RoutePreviewMap';
+import { MobileMapStyleKey } from '../../services/mapStyles';
 import { useTheme } from '../../services/themeContext';
 
 export default function RouteDetailScreen() {
@@ -28,6 +30,9 @@ export default function RouteDetailScreen() {
     getRouteDetailWithCoordinates(id ?? 'kucing-ugm')
   );
   const [loading, setLoading] = useState(true);
+  const [previewMode, setPreviewMode] = useState<'map' | 'silhouette'>('map');
+  const [mapStyleKey, setMapStyleKey] = useState<MobileMapStyleKey>('streets');
+  const [isFullscreenMap, setIsFullscreenMap] = useState(false);
 
   useEffect(() => {
     if (!id) return;
@@ -110,7 +115,7 @@ export default function RouteDetailScreen() {
             </Text>
           </View>
 
-          {/* Hero GPS Art Shape Canvas */}
+          {/* Hero GPS Art Map / Silhouette Card */}
           <View
             style={[
               styles.heroShapeCard,
@@ -124,58 +129,113 @@ export default function RouteDetailScreen() {
               <Text
                 style={[styles.heroShapeTitle, { color: theme.inkMuted }]}
               >
-                BENTUK GPS ART
+                {previewMode === 'map' ? 'LOKASI & JALUR RUTE' : 'BENTUK GPS ART'}
               </Text>
+
+              {/* Map / Silhouette Toggle */}
               <View
                 style={[
-                  styles.heroShapeBadge,
+                  styles.modeSwitchRow,
                   {
-                    backgroundColor: theme.badgeBg,
-                    borderColor: theme.badgeBorder,
+                    backgroundColor: theme.chalkSubtle,
+                    borderColor: theme.cardBorder,
                   },
                 ]}
               >
-                <Text
+                <TouchableOpacity
                   style={[
-                    styles.heroShapeBadgeText,
-                    {
-                      color:
-                        mode === 'light'
-                          ? theme.trailOrange
-                          : theme.routeStroke,
+                    styles.modeSwitchBtn,
+                    previewMode === 'map' && {
+                      backgroundColor: theme.ink,
                     },
                   ]}
+                  onPress={() => setPreviewMode('map')}
                 >
-                  100% Sesuai Rute
-                </Text>
+                  <Text
+                    style={[
+                      styles.modeSwitchText,
+                      {
+                        color:
+                          previewMode === 'map' ? theme.chalk : theme.inkMuted,
+                      },
+                    ]}
+                  >
+                    🗺️ Peta
+                  </Text>
+                </TouchableOpacity>
+                <TouchableOpacity
+                  style={[
+                    styles.modeSwitchBtn,
+                    previewMode === 'silhouette' && {
+                      backgroundColor: theme.ink,
+                    },
+                  ]}
+                  onPress={() => setPreviewMode('silhouette')}
+                >
+                  <Text
+                    style={[
+                      styles.modeSwitchText,
+                      {
+                        color:
+                          previewMode === 'silhouette'
+                            ? theme.chalk
+                            : theme.inkMuted,
+                      },
+                    ]}
+                  >
+                    ✏️ Siluet
+                  </Text>
+                </TouchableOpacity>
               </View>
             </View>
 
-            <View
-              style={[
-                styles.heroShapeBox,
-                {
-                  backgroundColor: theme.chalkSubtle,
-                  borderColor: theme.contourTan,
-                },
-              ]}
-            >
-              <RouteShapePreview
-                svgXml={route.thumbnailSvg}
-                coordinates={route.coordinates}
-                strokeColor={theme.routeStroke}
-                strokeWidth={3.8}
-                size={200}
-                showEndpoints={true}
-                fallbackLabel={route.name}
-              />
-            </View>
+            {previewMode === 'map' ? (
+              <View
+                style={[
+                  styles.heroMapBox,
+                  { borderColor: theme.contourTan },
+                ]}
+              >
+                <RoutePreviewMap
+                  coordinates={route.coordinates}
+                  height={280}
+                  mapStyleKey={mapStyleKey}
+                  onToggleMapStyle={() =>
+                    setMapStyleKey((prev) =>
+                      prev === 'streets' ? 'satellite' : 'streets'
+                    )
+                  }
+                  onExpandFullscreen={() => setIsFullscreenMap(true)}
+                />
+              </View>
+            ) : (
+              <View
+                style={[
+                  styles.heroShapeBox,
+                  {
+                    backgroundColor: theme.chalkSubtle,
+                    borderColor: theme.contourTan,
+                  },
+                ]}
+              >
+                <RouteShapePreview
+                  svgXml={route.thumbnailSvg}
+                  coordinates={route.coordinates}
+                  strokeColor={theme.routeStroke}
+                  strokeWidth={3.8}
+                  size={200}
+                  showEndpoints={true}
+                  fallbackLabel={route.name}
+                />
+              </View>
+            )}
 
             <Text
               style={[styles.heroShapeHint, { color: theme.inkMuted }]}
             >
-              💡 Gambar bentuk ini di atas peta jalanan dengan berlari mengikuti
-              panduan suara turn-by-turn.
+              {previewMode === 'map'
+                ? '💡 Geser/zoom peta untuk melihat jalanan & titik Start (hijau). Tekan 📍 untuk cek jarak dari posisimu.'
+                : '💡 Gambar bentuk ini di atas peta jalanan dengan berlari mengikuti panduan suara turn-by-turn.'}
             </Text>
           </View>
 
@@ -353,6 +413,59 @@ export default function RouteDetailScreen() {
             </Text>
           </TouchableOpacity>
         </View>
+
+        {/* Fullscreen Map Preview Modal */}
+        <Modal
+          visible={isFullscreenMap}
+          animationType="slide"
+          onRequestClose={() => setIsFullscreenMap(false)}
+        >
+          <SafeAreaView
+            style={[styles.fullscreenSafe, { backgroundColor: theme.paper }]}
+          >
+            <View style={styles.fullscreenHeader}>
+              <View style={{ flex: 1 }}>
+                <Text
+                  style={[styles.fullscreenTitle, { color: theme.ink }]}
+                  numberOfLines={1}
+                >
+                  {route.name}
+                </Text>
+                <Text style={[styles.fullscreenSub, { color: theme.inkMuted }]}>
+                  {formatDistanceKm(route.distanceMeters)} • {route.city}
+                </Text>
+              </View>
+              <TouchableOpacity
+                style={[
+                  styles.fullscreenCloseBtn,
+                  {
+                    backgroundColor: theme.chalk,
+                    borderColor: theme.cardBorder,
+                  },
+                ]}
+                onPress={() => setIsFullscreenMap(false)}
+              >
+                <Text style={[styles.fullscreenCloseText, { color: theme.ink }]}>
+                  ✕ Tutup
+                </Text>
+              </TouchableOpacity>
+            </View>
+
+            <View style={styles.fullscreenMapWrap}>
+              <RoutePreviewMap
+                coordinates={route.coordinates}
+                height={Dimensions.get('window').height - 170}
+                mapStyleKey={mapStyleKey}
+                onToggleMapStyle={() =>
+                  setMapStyleKey((prev) =>
+                    prev === 'streets' ? 'satellite' : 'streets'
+                  )
+                }
+                showFullscreenButton={false}
+              />
+            </View>
+          </SafeAreaView>
+        </Modal>
       </View>
     </SafeAreaView>
   );
@@ -530,5 +643,61 @@ const styles = StyleSheet.create({
     fontSize: 15,
     fontWeight: 'bold',
     letterSpacing: 0.5,
+  },
+  modeSwitchRow: {
+    flexDirection: 'row',
+    borderWidth: 1,
+    borderRadius: 999,
+    padding: 2,
+    gap: 2,
+  },
+  modeSwitchBtn: {
+    paddingHorizontal: 10,
+    paddingVertical: 4,
+    borderRadius: 999,
+  },
+  modeSwitchText: {
+    fontSize: 11,
+    fontWeight: '700',
+  },
+  heroMapBox: {
+    borderWidth: 1,
+    borderRadius: 10,
+    marginBottom: 10,
+    overflow: 'hidden',
+  },
+  fullscreenSafe: {
+    flex: 1,
+  },
+  fullscreenHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: 16,
+    paddingVertical: 12,
+    gap: 12,
+  },
+  fullscreenTitle: {
+    fontSize: 18,
+    fontWeight: '800',
+  },
+  fullscreenSub: {
+    fontSize: 12,
+    marginTop: 2,
+  },
+  fullscreenCloseBtn: {
+    borderWidth: 1,
+    borderRadius: 10,
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+  },
+  fullscreenCloseText: {
+    fontSize: 12,
+    fontWeight: '700',
+  },
+  fullscreenMapWrap: {
+    flex: 1,
+    paddingHorizontal: 12,
+    paddingBottom: 16,
   },
 });

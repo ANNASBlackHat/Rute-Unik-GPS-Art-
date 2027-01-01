@@ -370,6 +370,7 @@ export function evaluateNavigationStep(
     offRouteDebounceMs?: number; // default 15000 (15 seconds between alerts)
     advanceTriggerDistanceMeters?: number; // default 35
     actionTriggerDistanceMeters?: number; // default 8
+    runnerHeadingDegrees?: number | null; // optional live heading (0..360) for detour-aware turn direction
   } = {}
 ): NavigationStepResult {
   const now = options.nowTimestamp ?? Date.now();
@@ -474,6 +475,66 @@ export function evaluateNavigationStep(
       nextTurnCue = cue;
       distanceToNextTurnMeters = Math.round(distToCue);
       break;
+    }
+  }
+
+  // 4b. Detour-aware turn direction correction:
+  // If we know the runner's actual heading and it differs significantly (> 40°) from
+  // the route's expected incoming bearing (e.g. during a detour or side-street rejoin),
+  // recompute left/right relative to the runner's actual heading toward the outgoing route segment.
+  if (
+    nextTurnCue &&
+    typeof options.runnerHeadingDegrees === 'number' &&
+    Number.isFinite(options.runnerHeadingDegrees) &&
+    routeCoords.length >= 2
+  ) {
+    const cueIdx = Math.max(0, Math.min(routeCoords.length - 1, nextTurnCue.index));
+    // Find incoming anchor >= 10m before cueIdx
+    let inIdx = cueIdx - 1;
+    while (
+      inIdx > 0 &&
+      haversineDistance(routeCoords[inIdx], routeCoords[cueIdx]) < 10
+    ) {
+      inIdx--;
+    }
+    // Find outgoing anchor >= 10m after cueIdx
+    let outIdx = cueIdx + 1;
+    while (
+      outIdx < routeCoords.length - 1 &&
+      haversineDistance(routeCoords[cueIdx], routeCoords[outIdx]) < 10
+    ) {
+      outIdx++;
+    }
+
+    if (inIdx >= 0 && outIdx < routeCoords.length && outIdx > cueIdx) {
+      const expectedInBearing = calculateBearing(
+        routeCoords[inIdx],
+        routeCoords[cueIdx]
+      );
+      const outgoingBearing = calculateBearing(
+        routeCoords[cueIdx],
+        routeCoords[outIdx]
+      );
+      const approachDelta = Math.abs(
+        calculateTurnAngle(options.runnerHeadingDegrees, expectedInBearing)
+      );
+
+      if (approachDelta > 40) {
+        const dynamicAngle = calculateTurnAngle(
+          options.runnerHeadingDegrees,
+          outgoingBearing
+        );
+        const dynamicTurnType = classifyTurn(dynamicAngle);
+        nextTurnCue = {
+          ...nextTurnCue,
+          turnType: dynamicTurnType,
+          turnAngle: dynamicAngle,
+          instructions: getTurnInstructions(
+            dynamicTurnType,
+            distanceToNextTurnMeters ?? 30
+          ),
+        };
+      }
     }
   }
 
