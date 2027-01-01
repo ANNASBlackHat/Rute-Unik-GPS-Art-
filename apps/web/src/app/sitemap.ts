@@ -2,6 +2,7 @@ import type { MetadataRoute } from 'next';
 import { supabase } from '@/lib/supabase';
 import { getSiteUrl } from '@/lib/site';
 import { citySlug } from '@/lib/city';
+import { GUIDES } from '@/content/guides';
 
 export const revalidate = 3600;
 
@@ -75,5 +76,29 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
     })),
   );
 
-  return [...homepageEntries, ...cityEntries, ...routeEntries];
+  const guideIndexEntries: MetadataRoute.Sitemap = LOCALES.map((locale) => ({
+    url: `${base}/${locale}/guides`,
+    changeFrequency: 'weekly',
+    priority: 0.75,
+    lastModified: new Date(),
+    alternates: languagesFor('/guides'),
+  }));
+
+  const guideEntries: MetadataRoute.Sitemap = GUIDES.flatMap((g) =>
+    LOCALES.map((locale) => ({
+      url: `${base}/${locale}/guides/${g.slug}`,
+      changeFrequency: 'monthly',
+      priority: 0.7,
+      lastModified: new Date(g.updatedAt),
+      alternates: languagesFor(`/guides/${g.slug}`),
+    })),
+  );
+
+  return [
+    ...homepageEntries,
+    ...cityEntries,
+    ...routeEntries,
+    ...guideIndexEntries,
+    ...guideEntries,
+  ];
 }

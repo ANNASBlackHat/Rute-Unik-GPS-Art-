@@ -119,6 +119,22 @@ export function Navbar(_props?: { locale?: string }) {
               {t('upload')}
             </Link>
 
+            <span className="text-contour-tan" aria-hidden="true">
+              /
+            </span>
+
+            <Link
+              href="/guides"
+              aria-current={isActive('/guides') ? 'page' : undefined}
+              className={`inline-flex items-center min-h-11 px-1.5 py-2 transition-colors ${
+                isActive('/guides')
+                  ? 'text-ink font-bold border-b-2 border-trail-orange'
+                  : 'text-ink/80 hover:text-ink'
+              }`}
+            >
+              Guides
+            </Link>
+
             {!loading && (
               <>
                 {user ? (

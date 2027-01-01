@@ -318,6 +318,26 @@ export default async function RouteDetailPage({
               coordinates={coordinates}
             />
           </Card>
+
+          {/* SEO Route Overview Text */}
+          <Card className="space-y-2.5">
+            <h2 className="font-display text-ink border-contour-tan border-b pb-2 text-xs tracking-wider uppercase">
+              {locale === 'id' ? 'Ringkasan Rute GPS Art' : 'GPS Art Route Guide'}
+            </h2>
+            <p className="font-body text-xs text-ink/80 leading-relaxed">
+              {locale === 'id'
+                ? `${route.name} adalah rute lari GPS Art (Strava Art) sepanjang ${distanceKm} km${cityName ? ` di ${cityName}` : ''} dengan total elevasi ${elevation} dan perkiraan waktu tempuh sekitar ${timeFormatted}. Unduh file GPX atau ikuti panduan suara turn-by-turn di aplikasi Android Rute Unik.`
+                : `${route.name} is a ${distanceKm} km GPS-art (Strava Art) running route${cityName ? ` in ${cityName}` : ''} with ${elevation} elevation gain and an estimated duration of ~${timeFormatted}. Download the GPX file or follow turn-by-turn voice prompts in the Rute Unik Android app.`}
+            </p>
+            <Link
+              href="/guides"
+              className="inline-block text-[11px] font-data font-semibold text-trail-orange hover:underline"
+            >
+              {locale === 'id'
+                ? 'Baca tips lari GPS Art →'
+                : 'Read GPS Art running tips →'}
+            </Link>
+          </Card>
         </div>
       </div>
     </div>
