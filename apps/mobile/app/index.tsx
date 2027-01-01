@@ -22,6 +22,7 @@ import {
 } from '../services/routeService';
 import { useTheme } from '../services/themeContext';
 import { RouteShapePreview } from '../components/RouteShapePreview';
+import { DirectoryMapView } from '../components/DirectoryMapView';
 
 export default function DirectoryScreen() {
   const router = useRouter();
@@ -38,6 +39,7 @@ export default function DirectoryScreen() {
   ]);
   const [isLoading, setIsLoading] = useState(true);
   const [isRefreshing, setIsRefreshing] = useState(false);
+  const [viewMode, setViewMode] = useState<'list' | 'map'>('list');
 
   const categories = [
     { id: 'all', label: 'Semua' },
@@ -87,6 +89,57 @@ export default function DirectoryScreen() {
             </Text>
           </View>
           <View style={styles.headerRight}>
+            {/* List / Map Directory Toggle */}
+            <View
+              style={[
+                styles.viewSwitch,
+                {
+                  backgroundColor: theme.chalk,
+                  borderColor: theme.cardBorder,
+                },
+              ]}
+            >
+              <TouchableOpacity
+                style={[
+                  styles.viewSwitchBtn,
+                  viewMode === 'list' && { backgroundColor: theme.ink },
+                ]}
+                onPress={() => setViewMode('list')}
+                activeOpacity={0.75}
+              >
+                <Text
+                  style={[
+                    styles.viewSwitchText,
+                    {
+                      color:
+                        viewMode === 'list' ? theme.chalk : theme.inkMuted,
+                    },
+                  ]}
+                >
+                  📋 Daftar
+                </Text>
+              </TouchableOpacity>
+              <TouchableOpacity
+                style={[
+                  styles.viewSwitchBtn,
+                  viewMode === 'map' && { backgroundColor: theme.ink },
+                ]}
+                onPress={() => setViewMode('map')}
+                activeOpacity={0.75}
+              >
+                <Text
+                  style={[
+                    styles.viewSwitchText,
+                    {
+                      color: viewMode === 'map' ? theme.chalk : theme.inkMuted,
+                    },
+                  ]}
+                >
+                  🗺️ Peta
+                </Text>
+              </TouchableOpacity>
+            </View>
+
             {/* 1-Tap Theme Toggle */}
             <TouchableOpacity
               style={[
@@ -100,7 +153,7 @@ export default function DirectoryScreen() {
               activeOpacity={0.7}
             >
               <Text style={[styles.themeToggleText, { color: theme.ink }]}>
-                {mode === 'light' ? '☀️ Paper' : '🌙 AMOLED'}
+                {mode === 'light' ? '☀️' : '🌙'}
               </Text>
             </TouchableOpacity>
           </View>
@@ -211,7 +264,15 @@ export default function DirectoryScreen() {
           </ScrollView>
         </View>
 
-        {/* Route Cards List */}
+        {/* Directory Content: Map Mode vs List Mode */}
+        {viewMode === 'map' ? (
+          <View style={{ flex: 1 }}>
+            <DirectoryMapView
+              routes={filteredRoutes}
+              onSelectRoute={(routeId) => router.push(`/route/${routeId}`)}
+            />
+          </View>
+        ) : (
         <ScrollView
           style={styles.routeList}
           contentContainerStyle={styles.routeListContent}
@@ -368,6 +429,7 @@ export default function DirectoryScreen() {
             </TouchableOpacity>
           ))}
         </ScrollView>
+        )}
       </View>
     </SafeAreaView>
   );
@@ -558,5 +620,21 @@ const styles = StyleSheet.create({
     fontWeight: '800',
     color: '#34d399',
     letterSpacing: 0.5,
+  },
+  viewSwitch: {
+    flexDirection: 'row',
+    borderWidth: 1,
+    borderRadius: 10,
+    padding: 2,
+    gap: 2,
+  },
+  viewSwitchBtn: {
+    paddingHorizontal: 9,
+    paddingVertical: 5,
+    borderRadius: 8,
+  },
+  viewSwitchText: {
+    fontSize: 11,
+    fontWeight: '700',
   },
 });

@@ -8,7 +8,7 @@ import { RouteGrid } from '@/components/directory/RouteGrid';
 import type { RouteItem } from '@/components/directory/RouteCard';
 import type { CityOption } from '@/components/directory/CityFilter';
 import { inferShapeCategory, type ShapeCategory } from '@/lib/shape-category';
-import { extractElevationSamples } from '@/lib/geo';
+import { extractElevationSamples, extractMapPreview } from '@/lib/geo';
 import { citySlug, resolveCityBySlug, type CityRow } from '@/lib/city';
 import { localeUrl } from '@/lib/site';
 
@@ -100,6 +100,7 @@ async function getCityPageData(slug: string): Promise<CityPageData | null> {
       thumbnail_svg: r.thumbnail_svg,
       shape_category: r.shape_category || inferShapeCategory(r.name),
       elevation_points: extractElevationSamples(r.gpx_raw, 20),
+      ...extractMapPreview(r.gpx_raw),
       download_count: Number(r.download_count || 0),
       view_count: Number(r.view_count || 0),
       share_count: Number(r.share_count || 0),

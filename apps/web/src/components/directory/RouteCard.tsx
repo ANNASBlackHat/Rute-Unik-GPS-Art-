@@ -23,6 +23,8 @@ export interface RouteItem {
   share_count?: number;
   start_count?: number;
   created_at?: string;
+  start_coord?: [number, number] | null;
+  preview_coords?: [number, number][];
 }
 
 interface RouteCardProps {

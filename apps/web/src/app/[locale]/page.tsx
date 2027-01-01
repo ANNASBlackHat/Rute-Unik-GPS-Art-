@@ -44,7 +44,7 @@ import { RouteItem } from '@/components/directory/RouteCard';
 import { CityOption } from '@/components/directory/CityFilter';
 import { ApkHomeBanner } from '@/components/directory/ApkHomeBanner';
 import { inferShapeCategory, type ShapeCategory } from '@/lib/shape-category';
-import { extractElevationSamples } from '@/lib/geo';
+import { extractElevationSamples, extractMapPreview } from '@/lib/geo';
 
 export default async function HomePage({
   params,
@@ -123,6 +123,7 @@ export default async function HomePage({
     thumbnail_svg: r.thumbnail_svg,
     shape_category: r.shape_category || inferShapeCategory(r.name),
     elevation_points: extractElevationSamples(r.gpx_raw, 20),
+    ...extractMapPreview(r.gpx_raw),
     download_count: Number(r.download_count || 0),
     view_count: Number(r.view_count || 0),
     share_count: Number(r.share_count || 0),

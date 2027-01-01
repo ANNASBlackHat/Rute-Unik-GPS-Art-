@@ -1,9 +1,10 @@
 'use client';
 
-import React, { useMemo } from 'react';
+import React, { useMemo, useState } from 'react';
 import { useSearchParams } from 'next/navigation';
 import { useRouter } from '@/i18n/routing';
 import { RouteItem, RouteCard } from './RouteCard';
+import { DirectoryMapView } from './DirectoryMapView';
 import { CityFilter, CityOption } from './CityFilter';
 import { ShapeSelect } from './ShapeSelect';
 import { DistanceSelect } from './DistanceSelect';
@@ -12,7 +13,7 @@ import { RouteSortSelect } from './RouteSortSelect';
 import { SurpriseMeButton } from './SurpriseMeButton';
 import { useRouteFilters } from '@/hooks/useRouteFilters';
 import { useTranslations } from 'next-intl';
-import { X } from 'lucide-react';
+import { X, LayoutGrid, Map as MapIcon } from 'lucide-react';
 import { ShapeCategory } from '@/lib/shape-category';
 import { citySlug } from '@/lib/city';
 
@@ -31,6 +32,7 @@ export function RouteGrid({ initialRoutes, cities, citySlug: citySlugProp }: Rou
   const cityInPath = Boolean(citySlugProp);
   const { filters, updateFilters, clearAllFilters, hasActiveFilters } =
     useRouteFilters({ cityInPath });
+  const [viewMode, setViewMode] = useState<'grid' | 'map'>('grid');
 
   const searchParams = useSearchParams();
 
@@ -339,9 +341,41 @@ export function RouteGrid({ initialRoutes, cities, citySlug: citySlugProp }: Rou
             </button>
           )}
         </div>
+
+        {/* Grid / Map View Toggle */}
+        <div
+          className="inline-flex items-center rounded-[4px] border border-contour-tan bg-chalk p-0.5 gap-0.5"
+          role="group"
+          aria-label="Directory view mode"
+        >
+          <button
+            type="button"
+            onClick={() => setViewMode('grid')}
+            className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-[3px] text-xs font-data font-semibold cursor-pointer transition-colors ${
+              viewMode === 'grid'
+                ? 'bg-ink text-chalk'
+                : 'text-ink/70 hover:text-ink'
+            }`}
+          >
+            <LayoutGrid size={13} />
+            <span>List</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setViewMode('map')}
+            className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-[3px] text-xs font-data font-semibold cursor-pointer transition-colors ${
+              viewMode === 'map'
+                ? 'bg-ink text-chalk'
+                : 'text-ink/70 hover:text-ink'
+            }`}
+          >
+            <MapIcon size={13} />
+            <span>Map</span>
+          </button>
+        </div>
       </div>
 
-      {/* 4. Routes Grid Display */}
+      {/* 4. Routes Grid or Map Display */}
       {filteredRoutes.length === 0 ? (
         <div className="paper-card p-12 text-center space-y-3 bg-chalk rounded-[8px] border border-contour-tan">
           <p className="font-display text-base text-ink uppercase">
@@ -362,6 +396,8 @@ export function RouteGrid({ initialRoutes, cities, citySlug: citySlugProp }: Rou
             </div>
           )}
         </div>
+      ) : viewMode === 'map' ? (
+        <DirectoryMapView routes={filteredRoutes} />
       ) : (
         <div
           id="routes-grid"
