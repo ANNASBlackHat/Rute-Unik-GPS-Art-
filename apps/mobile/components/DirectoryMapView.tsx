@@ -15,11 +15,23 @@ import {
   Maximize2,
   ChevronLeft,
   ChevronRight,
+  Route as RouteIcon,
 } from 'lucide-react-native';
 import { MobileRouteItem, formatDistanceKm } from '../services/routeService';
 import { MOBILE_MAP_STYLES, MobileMapStyleKey } from '../services/mapStyles';
 import { useTheme } from '../services/themeContext';
 import { RouteShapePreview } from './RouteShapePreview';
+
+const ROUTE_PALETTE = [
+  '#E8562C',
+  '#2563EB',
+  '#10B981',
+  '#9333EA',
+  '#D97706',
+  '#DB2777',
+  '#0D9488',
+  '#4F46E5',
+];
 
 // Cast MapLibre JSX wrappers to avoid React 18 vs monorepo-hoisted React 19 @types/react JSX mismatch
 const MapView = RawMapView as unknown as React.ComponentType<any>;
@@ -71,6 +83,7 @@ export function DirectoryMapView({
   const { theme } = useTheme();
   const cameraRef = useRef<CameraRef | null>(null);
   const [mapStyleKey, setMapStyleKey] = useState<MobileMapStyleKey>('streets');
+  const [showAllRoutes, setShowAllRoutes] = useState(false);
   const [isMapReady, setIsMapReady] = useState(false);
   const [userLocation, setUserLocation] = useState<[number, number] | null>(
     null
@@ -128,12 +141,15 @@ export function DirectoryMapView({
   const pinsGeoJson = useMemo<GeoJSON.FeatureCollection>(() => {
     return {
       type: 'FeatureCollection',
-      features: mappableRoutes.map((r) => ({
+      features: mappableRoutes.map((r, idx) => ({
         type: 'Feature',
         properties: {
           id: r.id,
           name: r.name,
           selected: r.id === selectedId ? 1 : 0,
+          color: showAllRoutes
+            ? ROUTE_PALETTE[idx % ROUTE_PALETTE.length]
+            : '#10B981',
         },
         geometry: {
           type: 'Point',
@@ -141,30 +157,63 @@ export function DirectoryMapView({
         },
       })),
     };
-  }, [mappableRoutes, selectedId]);
+  }, [mappableRoutes, selectedId, showAllRoutes]);
 
-  // GeoJSON for selected route's preview shape on the map
+  // GeoJSON for selected route (or all routes when Show All is active)
   const selectedPolylineGeoJson = useMemo<GeoJSON.FeatureCollection>(() => {
-    if (
-      !selectedRoute?.previewCoords ||
-      selectedRoute.previewCoords.length < 2
-    ) {
-      return { type: 'FeatureCollection', features: [] };
-    }
-    return {
-      type: 'FeatureCollection',
-      features: [
-        {
+    const features: GeoJSON.Feature[] = [];
+
+    if (showAllRoutes) {
+      mappableRoutes.forEach((r, idx) => {
+        if (r.id === selectedId) return;
+        if (!r.previewCoords || r.previewCoords.length < 2) return;
+        features.push({
           type: 'Feature',
-          properties: {},
+          properties: {
+            color: ROUTE_PALETTE[idx % ROUTE_PALETTE.length],
+            selected: 0,
+          },
           geometry: {
             type: 'LineString',
-            coordinates: selectedRoute.previewCoords,
+            coordinates: r.previewCoords,
           },
+        });
+      });
+
+      const selIdx = mappableRoutes.findIndex((r) => r.id === selectedId);
+      if (
+        selIdx >= 0 &&
+        mappableRoutes[selIdx].previewCoords &&
+        mappableRoutes[selIdx].previewCoords!.length >= 2
+      ) {
+        features.push({
+          type: 'Feature',
+          properties: {
+            color: ROUTE_PALETTE[selIdx % ROUTE_PALETTE.length],
+            selected: 1,
+          },
+          geometry: {
+            type: 'LineString',
+            coordinates: mappableRoutes[selIdx].previewCoords!,
+          },
+        });
+      }
+    } else if (
+      selectedRoute?.previewCoords &&
+      selectedRoute.previewCoords.length >= 2
+    ) {
+      features.push({
+        type: 'Feature',
+        properties: { color: '#FC4C02', selected: 1 },
+        geometry: {
+          type: 'LineString',
+          coordinates: selectedRoute.previewCoords,
         },
-      ],
-    };
-  }, [selectedRoute]);
+      });
+    }
+
+    return { type: 'FeatureCollection', features };
+  }, [selectedRoute, selectedId, mappableRoutes, showAllRoutes]);
 
   const userGeoJson = useMemo<GeoJSON.FeatureCollection>(() => {
     if (!userLocation) return { type: 'FeatureCollection', features: [] };
@@ -289,7 +338,7 @@ export function DirectoryMapView({
           }}
         />
 
-        {/* Selected Route Preview Polyline */}
+        {/* Selected Route / All Routes Preview Polylines */}
         <ShapeSource
           id="dir-selected-line-source"
           shape={selectedPolylineGeoJson}
@@ -298,8 +347,8 @@ export function DirectoryMapView({
             id="dir-selected-line-casing"
             style={{
               lineColor: '#FFFFFF',
-              lineWidth: 6.5,
-              lineOpacity: 0.9,
+              lineWidth: ['case', ['==', ['get', 'selected'], 1], 6.5, 4.5],
+              lineOpacity: ['case', ['==', ['get', 'selected'], 1], 0.9, 0.6],
               lineCap: 'round',
               lineJoin: 'round',
             }}
@@ -307,8 +356,9 @@ export function DirectoryMapView({
           <LineLayer
             id="dir-selected-line"
             style={{
-              lineColor: '#FC4C02',
-              lineWidth: 4,
+              lineColor: ['coalesce', ['get', 'color'], '#FC4C02'],
+              lineWidth: ['case', ['==', ['get', 'selected'], 1], 4.2, 2.5],
+              lineOpacity: ['case', ['==', ['get', 'selected'], 1], 1, 0.68],
               lineCap: 'round',
               lineJoin: 'round',
             }}
@@ -326,7 +376,7 @@ export function DirectoryMapView({
             filter={['==', ['get', 'selected'], 0]}
             style={{
               circleRadius: 9,
-              circleColor: '#10B981',
+              circleColor: ['coalesce', ['get', 'color'], '#10B981'],
               circleStrokeWidth: 2.5,
               circleStrokeColor: '#FFFFFF',
             }}
@@ -336,7 +386,9 @@ export function DirectoryMapView({
             filter={['==', ['get', 'selected'], 1]}
             style={{
               circleRadius: 18,
-              circleColor: '#FC4C02',
+              circleColor: showAllRoutes
+                ? ['coalesce', ['get', 'color'], '#FC4C02']
+                : '#FC4C02',
               circleOpacity: 0.28,
             }}
           />
@@ -345,7 +397,9 @@ export function DirectoryMapView({
             filter={['==', ['get', 'selected'], 1]}
             style={{
               circleRadius: 11,
-              circleColor: '#FC4C02',
+              circleColor: showAllRoutes
+                ? ['coalesce', ['get', 'color'], '#FC4C02']
+                : '#FC4C02',
               circleStrokeWidth: 3,
               circleStrokeColor: '#FFFFFF',
             }}
@@ -376,6 +430,28 @@ export function DirectoryMapView({
 
       {/* Top-Right Map Controls */}
       <View style={styles.topControls} pointerEvents="box-none">
+        <TouchableOpacity
+          style={[
+            styles.controlPillBtn,
+            {
+              backgroundColor: showAllRoutes ? '#FC4C02' : theme.chalk,
+              borderColor: showAllRoutes ? '#FC4C02' : theme.cardBorder,
+            },
+          ]}
+          onPress={() => setShowAllRoutes((prev) => !prev)}
+          activeOpacity={0.85}
+        >
+          <RouteIcon size={15} color={showAllRoutes ? '#FFFFFF' : theme.ink} />
+          <Text
+            style={[
+              styles.controlPillText,
+              { color: showAllRoutes ? '#FFFFFF' : theme.ink },
+            ]}
+          >
+            {showAllRoutes ? 'Semua: ON' : 'Semua Jalur'}
+          </Text>
+        </TouchableOpacity>
+
         <TouchableOpacity
           style={[
             styles.controlBtn,
@@ -525,6 +601,25 @@ const styles = StyleSheet.create({
     top: 12,
     right: 12,
     gap: 8,
+    alignItems: 'flex-end',
+  },
+  controlPillBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    paddingHorizontal: 11,
+    paddingVertical: 8,
+    borderRadius: 999,
+    borderWidth: 1,
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.18,
+    shadowRadius: 4,
+    elevation: 4,
+  },
+  controlPillText: {
+    fontSize: 11,
+    fontWeight: '800',
   },
   controlBtn: {
     width: 38,

@@ -3,12 +3,23 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import * as maplibregl from 'maplibre-gl';
 import 'maplibre-gl/dist/maplibre-gl.css';
-import { Layers, MapPin, ArrowRight } from 'lucide-react';
+import { Layers, MapPin, ArrowRight, Route as RouteIcon } from 'lucide-react';
 import { Link } from '@/i18n/routing';
 import { MAP_STYLES, MapStyleKey } from '@/lib/map-style';
 import { ensureMaplibreWorker } from '@/lib/maplibre-worker';
 import { RouteItem } from './RouteCard';
 import { Badge } from '@/components/ui/Badge';
+
+const ROUTE_PALETTE = [
+  '#E8562C',
+  '#2563EB',
+  '#10B981',
+  '#9333EA',
+  '#D97706',
+  '#DB2777',
+  '#0D9488',
+  '#4F46E5',
+];
 
 interface DirectoryMapViewProps {
   routes: RouteItem[];
@@ -28,6 +39,7 @@ export function DirectoryMapView({ routes }: DirectoryMapViewProps) {
     () => mappableRoutes[0]?.id ?? null
   );
   const [styleKey, setStyleKey] = useState<MapStyleKey>('streets');
+  const [showAllRoutes, setShowAllRoutes] = useState(false);
   const [mapReady, setMapReady] = useState(false);
 
   // Keep selectedId valid when filters change
@@ -99,9 +111,11 @@ export function DirectoryMapView({ routes }: DirectoryMapViewProps) {
     markersRef.current.forEach((m) => m.remove());
     markersRef.current = [];
 
-    for (const r of mappableRoutes) {
+    for (let i = 0; i < mappableRoutes.length; i++) {
+      const r = mappableRoutes[i];
       if (!r.start_coord) continue;
       const isSelected = r.id === selectedId;
+      const routeColor = ROUTE_PALETTE[i % ROUTE_PALETTE.length];
 
       const el = document.createElement('button');
       el.type = 'button';
@@ -113,14 +127,15 @@ export function DirectoryMapView({ routes }: DirectoryMapViewProps) {
         padding: ${isSelected ? '5px 10px' : '4px 8px'};
         border-radius: 999px;
         border: 2px solid #ffffff;
-        background: ${isSelected ? '#E8562C' : '#1F2A1E'};
+        background: ${showAllRoutes ? routeColor : isSelected ? '#E8562C' : '#1F2A1E'};
         color: #F7F5EF;
         font-size: 11px;
         font-weight: 700;
         cursor: pointer;
         box-shadow: 0 2px 6px rgba(0,0,0,0.28);
-        transform: scale(${isSelected ? 1.1 : 1});
+        transform: scale(${isSelected ? 1.12 : 1});
         z-index: ${isSelected ? 20 : 10};
+        opacity: ${showAllRoutes && !isSelected ? 0.85 : 1};
         transition: transform 0.15s ease, background 0.15s ease;
       `;
       el.textContent = `${(r.distance_m / 1000).toFixed(1)} km`;
@@ -142,26 +157,63 @@ export function DirectoryMapView({ routes }: DirectoryMapViewProps) {
         .addTo(map);
       markersRef.current.push(marker);
     }
-  }, [mappableRoutes, selectedId]);
+  }, [mappableRoutes, selectedId, showAllRoutes]);
 
-  // Draw selected route polyline on the map
+  // Draw selected route (or all routes when Show All is active) on the map
   useEffect(() => {
     const map = mapRef.current;
     if (!map || !mapReady) return;
 
-    const coords = selectedRoute?.preview_coords ?? [];
+    const features: GeoJSON.Feature[] = [];
+    if (showAllRoutes) {
+      // Push unselected first, selected last so selected renders on top
+      mappableRoutes.forEach((r, idx) => {
+        if (r.id === selectedId) return;
+        if (!r.preview_coords || r.preview_coords.length < 2) return;
+        features.push({
+          type: 'Feature',
+          properties: {
+            color: ROUTE_PALETTE[idx % ROUTE_PALETTE.length],
+            selected: 0,
+          },
+          geometry: { type: 'LineString', coordinates: r.preview_coords },
+        });
+      });
+      const selIdx = mappableRoutes.findIndex((r) => r.id === selectedId);
+      if (
+        selIdx >= 0 &&
+        mappableRoutes[selIdx].preview_coords &&
+        mappableRoutes[selIdx].preview_coords!.length >= 2
+      ) {
+        features.push({
+          type: 'Feature',
+          properties: {
+            color: ROUTE_PALETTE[selIdx % ROUTE_PALETTE.length],
+            selected: 1,
+          },
+          geometry: {
+            type: 'LineString',
+            coordinates: mappableRoutes[selIdx].preview_coords!,
+          },
+        });
+      }
+    } else if (
+      selectedRoute?.preview_coords &&
+      selectedRoute.preview_coords.length >= 2
+    ) {
+      features.push({
+        type: 'Feature',
+        properties: { color: '#E8562C', selected: 1 },
+        geometry: {
+          type: 'LineString',
+          coordinates: selectedRoute.preview_coords,
+        },
+      });
+    }
+
     const geojson: GeoJSON.FeatureCollection = {
       type: 'FeatureCollection',
-      features:
-        coords.length >= 2
-          ? [
-              {
-                type: 'Feature',
-                properties: {},
-                geometry: { type: 'LineString', coordinates: coords },
-              },
-            ]
-          : [],
+      features,
     };
 
     const applyLayer = () => {
@@ -182,8 +234,8 @@ export function DirectoryMapView({ routes }: DirectoryMapViewProps) {
           layout: { 'line-join': 'round', 'line-cap': 'round' },
           paint: {
             'line-color': '#ffffff',
-            'line-width': 6,
-            'line-opacity': 0.9,
+            'line-width': ['case', ['==', ['get', 'selected'], 1], 6.5, 4.5],
+            'line-opacity': ['case', ['==', ['get', 'selected'], 1], 0.9, 0.65],
           },
         });
         map.addLayer({
@@ -192,8 +244,9 @@ export function DirectoryMapView({ routes }: DirectoryMapViewProps) {
           source: 'directory-selected-route',
           layout: { 'line-join': 'round', 'line-cap': 'round' },
           paint: {
-            'line-color': '#E8562C',
-            'line-width': 3.5,
+            'line-color': ['coalesce', ['get', 'color'], '#E8562C'],
+            'line-width': ['case', ['==', ['get', 'selected'], 1], 4, 2.5],
+            'line-opacity': ['case', ['==', ['get', 'selected'], 1], 1, 0.68],
           },
         });
       }
@@ -204,7 +257,7 @@ export function DirectoryMapView({ routes }: DirectoryMapViewProps) {
     } else {
       map.once('styledata', applyLayer);
     }
-  }, [selectedRoute, mapReady, styleKey]);
+  }, [selectedRoute, selectedId, mappableRoutes, showAllRoutes, mapReady, styleKey]);
 
   if (mappableRoutes.length === 0) {
     return (
@@ -269,17 +322,32 @@ export function DirectoryMapView({ routes }: DirectoryMapViewProps) {
       <div className="relative h-[500px] lg:h-[560px] rounded-[8px] overflow-hidden border border-contour-tan bg-paper">
         <div ref={containerRef} className="w-full h-full" />
 
-        {/* Basemap Style Toggle */}
-        <button
-          type="button"
-          onClick={() =>
-            setStyleKey((prev) => (prev === 'streets' ? 'satellite' : 'streets'))
-          }
-          className="absolute top-3 left-3 z-10 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-[6px] bg-chalk/95 border border-contour-tan text-ink text-xs font-data font-semibold shadow-sm hover:border-ink cursor-pointer"
-        >
-          <Layers size={14} />
-          <span>{styleKey === 'streets' ? 'Satellite' : 'Streets'}</span>
-        </button>
+        {/* Top-Left Map Controls: Basemap Style + Show All Routes */}
+        <div className="absolute top-3 left-3 z-10 flex items-center gap-2">
+          <button
+            type="button"
+            onClick={() =>
+              setStyleKey((prev) => (prev === 'streets' ? 'satellite' : 'streets'))
+            }
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-[6px] bg-chalk/95 border border-contour-tan text-ink text-xs font-data font-semibold shadow-sm hover:border-ink cursor-pointer"
+          >
+            <Layers size={14} />
+            <span>{styleKey === 'streets' ? 'Satellite' : 'Streets'}</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setShowAllRoutes((prev) => !prev)}
+            className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-[6px] border text-xs font-data font-semibold shadow-sm cursor-pointer transition-colors ${
+              showAllRoutes
+                ? 'bg-trail-orange border-trail-orange text-chalk'
+                : 'bg-chalk/95 border-contour-tan text-ink hover:border-ink'
+            }`}
+          >
+            <RouteIcon size={14} />
+            <span>{showAllRoutes ? 'All Routes: ON' : 'Show All'}</span>
+          </button>
+        </div>
 
         {/* Floating Selected Route Card */}
         {selectedRoute && (
