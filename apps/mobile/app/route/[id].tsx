@@ -18,6 +18,7 @@ import {
 } from '../../services/routeService';
 import { RouteShapePreview } from '../../components/RouteShapePreview';
 import { RoutePreviewMap } from '../../components/RoutePreviewMap';
+import { MobileShareSheet } from '../../components/MobileShareSheet';
 import { MobileMapStyleKey } from '../../services/mapStyles';
 import { useTheme } from '../../services/themeContext';
 
@@ -33,6 +34,7 @@ export default function RouteDetailScreen() {
   const [previewMode, setPreviewMode] = useState<'map' | 'silhouette'>('map');
   const [mapStyleKey, setMapStyleKey] = useState<MobileMapStyleKey>('streets');
   const [isFullscreenMap, setIsFullscreenMap] = useState(false);
+  const [showShareSheet, setShowShareSheet] = useState(false);
 
   useEffect(() => {
     if (!id) return;
@@ -385,7 +387,7 @@ export default function RouteDetailScreen() {
           </View>
         </ScrollView>
 
-        {/* Bottom Floating Action Button */}
+        {/* Bottom Floating Action Bar */}
         <View
           style={[
             styles.bottomBar,
@@ -395,24 +397,59 @@ export default function RouteDetailScreen() {
             },
           ]}
         >
-          <TouchableOpacity
-            style={[
-              styles.startButton,
-              { backgroundColor: theme.primaryButtonBg },
-            ]}
-            activeOpacity={0.85}
-            onPress={() => router.push(`/run/${route.id}`)}
-          >
-            <Text
+          <View style={styles.bottomBarRow}>
+            <TouchableOpacity
               style={[
-                styles.startButtonText,
-                { color: theme.primaryButtonText },
+                styles.shareIconBtn,
+                {
+                  backgroundColor: theme.chalk,
+                  borderColor: theme.cardBorder,
+                },
               ]}
+              activeOpacity={0.85}
+              onPress={() => setShowShareSheet(true)}
             >
-              MULAI LARI SEKARANG 🏃‍♂️
-            </Text>
-          </TouchableOpacity>
+              <Text style={[styles.shareIconBtnText, { color: theme.ink }]}>
+                📤 Bagikan
+              </Text>
+            </TouchableOpacity>
+
+            <TouchableOpacity
+              style={[
+                styles.startButton,
+                { backgroundColor: theme.primaryButtonBg },
+              ]}
+              activeOpacity={0.85}
+              onPress={() => router.push(`/run/${route.id}`)}
+            >
+              <Text
+                style={[
+                  styles.startButtonText,
+                  { color: theme.primaryButtonText },
+                ]}
+              >
+                MULAI LARI 🏃‍♂️
+              </Text>
+            </TouchableOpacity>
+          </View>
         </View>
+
+        <MobileShareSheet
+          visible={showShareSheet}
+          onClose={() => setShowShareSheet(false)}
+          routeId={route.id}
+          routeName={route.name}
+          cityName={route.city}
+          distanceKm={formatDistanceKm(route.distanceMeters)}
+          elevationGain={
+            route.elevationGainMeters
+              ? `+${route.elevationGainMeters}m`
+              : undefined
+          }
+          coordinates={route.coordinates}
+          thumbnailSvg={route.thumbnailSvg}
+          isRecordedRun={false}
+        />
 
         {/* Fullscreen Map Preview Modal */}
         <Modal
@@ -634,7 +671,24 @@ const styles = StyleSheet.create({
     padding: 16,
     borderTopWidth: 1,
   },
+  bottomBarRow: {
+    flexDirection: 'row',
+    gap: 10,
+  },
+  shareIconBtn: {
+    borderWidth: 1,
+    borderRadius: 12,
+    paddingHorizontal: 16,
+    paddingVertical: 16,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  shareIconBtnText: {
+    fontSize: 14,
+    fontWeight: '800',
+  },
   startButton: {
+    flex: 1,
     borderRadius: 12,
     paddingVertical: 16,
     alignItems: 'center',

@@ -34,6 +34,7 @@ import {
 import { TurnType } from '@rute-unik/shared';
 import { RunMapView } from '../../components/RunMapView';
 import { RouteShapePreview } from '../../components/RouteShapePreview';
+import { MobileShareSheet } from '../../components/MobileShareSheet';
 import { TurnDirectionIcon } from '../../components/TurnDirectionIcon';
 import { MobileMapStyleKey } from '../../services/mapStyles';
 import { useTheme } from '../../services/themeContext';
@@ -98,6 +99,7 @@ export default function RunModeScreen() {
   const [shareRouteChoice, setShareRouteChoice] = useState<
     'recorded' | 'target'
   >('recorded');
+  const [showShareSheet, setShowShareSheet] = useState(false);
   const [mapStyleKey, setMapStyleKey] = useState<MobileMapStyleKey>('streets');
   const isPausedRef = useRef(false);
 
@@ -368,47 +370,8 @@ export default function RunModeScreen() {
   const activeCompletionChoice =
     shareRouteChoice === 'recorded' && hasRecordedLine ? 'recorded' : 'target';
 
-  const handleShareResult = async () => {
-    const timeStr = formatRunDuration(
-      sessionSummary?.totalElapsedSeconds ?? elapsedSeconds
-    );
-    const distStr = formatDistanceKm(
-      sessionSummary?.coveredDistanceMeters ?? distanceCoveredMeters
-    );
-    const paceStr = sessionSummary?.averagePaceMinPerKm ?? currentPace;
-    const isMyLine = activeCompletionChoice === 'recorded';
-    const coordsToShare = isMyLine ? flatRecordedCoords : route.coordinates;
-
-    const header = isMyLine
-      ? `🏃‍♂️ Saya baru saja lari & merekam jejak GPS Art sendiri di Rute Unik (berdasarkan "${route.name}")!`
-      : `🏃‍♂️ Saya baru saja menyelesaikan rute GPS Art "${route.name}" di Rute Unik!`;
-
-    const gpxTrackPoints = coordsToShare
-      .slice(0, 200)
-      .map(
-        ([lon, lat]) =>
-          `      <trkpt lat="${lat.toFixed(6)}" lon="${lon.toFixed(6)}"></trkpt>`
-      )
-      .join('\n');
-
-    const message = [
-      header,
-      `📍 ${route.city} • ⏱️ ${timeStr} • 📏 ${distStr} • ⚡ ${paceStr}/km`,
-      isMyLine
-        ? `✏️ Jejak Lariku: ${flatRecordedCoords.length} titik GPS (${recordedSegments.length} segmen)`
-        : `🗺️ Rute Target: ${route.coordinates.length} titik GPS`,
-      '',
-      `https://rute-unik.annasblackhat.my.id/routes/${route.id}`,
-      '',
-      `<gpx version="1.1"><trk><name>${route.name}${isMyLine ? ' (Jejakku)' : ''}</name><trkseg>\n${gpxTrackPoints}\n</trkseg></trk></gpx>`,
-    ].join('\n');
-
-    try {
-      await Share.share({
-        title: `${route.name} — Rute Unik`,
-        message,
-      });
-    } catch {}
+  const handleShareResult = () => {
+    setShowShareSheet(true);
   };
 
   const handleFinish = () => {
@@ -1041,6 +1004,31 @@ export default function RunModeScreen() {
             </View>
           </View>
         </Modal>
+
+        <MobileShareSheet
+          visible={showShareSheet}
+          onClose={() => setShowShareSheet(false)}
+          routeId={route.id}
+          routeName={route.name}
+          cityName={route.city}
+          distanceKm={formatDistanceKm(
+            sessionSummary?.coveredDistanceMeters ?? distanceCoveredMeters
+          )}
+          durationStr={formatRunDuration(
+            sessionSummary?.totalElapsedSeconds ?? elapsedSeconds
+          )}
+          paceStr={`${sessionSummary?.averagePaceMinPerKm ?? currentPace}/km`}
+          coordinates={
+            activeCompletionChoice === 'recorded'
+              ? flatRecordedCoords
+              : route.coordinates
+          }
+          thumbnailSvg={
+            activeCompletionChoice === 'target' ? route.thumbnailSvg : undefined
+          }
+          isRecordedRun={activeCompletionChoice === 'recorded'}
+          language={language}
+        />
     </View>
   );
 }
