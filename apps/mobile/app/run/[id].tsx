@@ -90,7 +90,7 @@ export default function RunModeScreen() {
   const [sessionSummary, setSessionSummary] =
     useState<RunSessionSummary | null>(null);
   const [runnerLocation, setRunnerLocation] = useState<[number, number] | null>(
-    () => route.coordinates?.[0] ?? null
+    null
   );
   const [recordedSegments, setRecordedSegments] = useState<
     [number, number][][]
@@ -193,6 +193,9 @@ export default function RunModeScreen() {
     async function initGps() {
       if (isSimulationMode) {
         setGpsStatus('simulated');
+        if (route.coordinates?.[0]) {
+          setRunnerLocation(route.coordinates[0]);
+        }
         return;
       }
 
@@ -222,16 +225,57 @@ export default function RunModeScreen() {
         }
 
         setGpsStatus('active');
-        const controller = sessionRef.current;
-        if (controller) {
-          await controller.startRun();
+
+        // 1. Instant initial position (cached / balanced) so dot never gets stuck at route start
+        try {
+          const lastKnown = await Location.getLastKnownPositionAsync();
+          if (isMounted && lastKnown) {
+            setRunnerLocation([
+              lastKnown.coords.longitude,
+              lastKnown.coords.latitude,
+            ]);
+            setGpsAccuracy(lastKnown.coords.accuracy ?? 20);
+          }
+        } catch {}
+
+        Location.getCurrentPositionAsync({
+          accuracy: Location.Accuracy.Balanced,
+        })
+          .then((pos) => {
+            if (!isMounted) return;
+            handleLocationTick({
+              latitude: pos.coords.latitude,
+              longitude: pos.coords.longitude,
+              accuracy: pos.coords.accuracy ?? 15,
+              altitude: pos.coords.altitude,
+              speed: pos.coords.speed,
+              heading: pos.coords.heading,
+              timestamp: pos.timestamp,
+            });
+          })
+          .catch(() => {});
+
+        // 2. Request background permission & start foreground service safely
+        //    (never block foreground watchPositionAsync if background fails)
+        try {
+          await Location.requestBackgroundPermissionsAsync();
+        } catch {}
+
+        try {
+          const controller = sessionRef.current;
+          if (controller) {
+            await controller.startRun();
+          }
+        } catch {
+          // Foreground watchPositionAsync below will still track the run
         }
 
+        // 3. Continuous high-accuracy foreground watch (distanceInterval: 0 works while standing still)
         locationSub = await Location.watchPositionAsync(
           {
             accuracy: Location.Accuracy.BestForNavigation,
             timeInterval: 1000,
-            distanceInterval: 1,
+            distanceInterval: 0,
           },
           (loc) => {
             if (!isMounted) return;
